@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vela · Invia al PC</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fb;color:#14243d;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:530px;margin:auto;padding:30px 21px}header,.row{display:flex;gap:12px;align-items:center}header{font-weight:750;font-size:25px;letter-spacing:-.7px}svg{width:42px;height:42px}h1{font-size:30px;letter-spacing:-1px;margin:32px 0 6px}p{color:#596980;margin:0 0 18px}.box{padding:21px;background:white;border-radius:20px;border:1px solid #e3e8f4;box-shadow:0 5px 16px #16356206}button,label{font:inherit;display:block;width:100%;padding:14px;border:0;text-align:center;border-radius:13px;font-weight:600;background:#225ce4;color:white;margin-top:12px;cursor:pointer}label,button.soft{background:#edf3ff;color:#2156ca}button:disabled{opacity:.5}.line{display:flex;justify-content:space-between;font-size:14px;margin:15px 0 8px}progress{width:100%;accent-color:#225ce4;height:10px}small{display:block;color:#637189;font-size:13px;margin:15px 0}.state{display:inline-block;background:#e6eeff;color:#2752b6;border-radius:15px;font-size:13px;padding:5px 11px;font-weight:600}#file,#done{overflow-wrap:anywhere;white-space:pre-line}#done{max-height:210px;overflow:auto}#file{font-weight:600}input,[hidden]{display:none!important}.warning{color:#845b24;background:#fff5e0;padding:13px;border-radius:12px}
+</style></head>
+<body><main>
+<header><svg viewBox="0 0 44 44" fill="none"><rect width="44" height="44" rx="13" fill="#225ce4"/><path d="M22 6L23 29L7 29Z" fill="#fff"/><path d="M26 14L37 29H26Z" fill="#92dfff"/><path d="M7 32H37L31 36H13Z" fill="#fff"/></svg>Vela</header>
+<h1>Invia al computer</h1><p>Scegli i contenuti da copiare sul PC.</p>
+<div class="box">
+<span class="state" id="state">Connessione…</span>
+<p id="notice" style="margin-top:16px">Controlla la richiesta in Vela sul PC.</p>
+<div id="select" hidden>
+<label for="media">Foto e video</label><input id="media" type="file" accept="image/*,video/*" multiple>
+<label for="docs">Sfoglia i file</label><input id="docs" type="file" multiple>
+<small>Puoi aggiungere più selezioni. Per mantenere i formati originali, controlla le opzioni di condivisione di iOS.</small>
+<div class="line"><strong id="count">Nessun file</strong><span id="size"></span></div>
+<button id="go" disabled>Invia al PC</button><button id="clear" class="soft" hidden>Svuota selezione</button>
+</div>
+<div id="sending" hidden><div id="file"></div><progress id="progress" max="1" value="0"></progress><small id="status"></small><button class="soft" id="pause">Pausa</button><button class="soft" id="cancel">Interrompi invio</button></div>
+<small id="done" role="status"></small>
+</div>
+<small class="warning">Sessione HTTPS cifrata. Verifica che il codice di abbinamento sia quello sul PC.</small>
+<small>Lascia Safari aperto con lo schermo acceso fino alla conferma. Nessun originale verrà eliminato.</small>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), key=location.hash.slice(1);
+let files=[], stop=false, active=null, connected=false;
+const fmt=b=>b<1048576?(b/1024).toFixed(1)+' KB':b<1073741824?(b/1048576).toFixed(1)+' MB':(b/1073741824).toFixed(2)+' GB';
+function show(){ $('count').textContent=files.length?files.length+' file':'Nessun file';$('size').textContent=fmt(files.reduce((s,f)=>s+f.size,0));$('go').disabled=!files.length;$('clear').hidden=!files.length; }
+for(const id of ['media','docs'])$(id).onchange=e=>{files=files.concat(Array.from(e.target.files));e.target.value='';show()};
+$('clear').onclick=()=>{files=[];show()};
+async function pair(){
+ if(!/^[a-f0-9]{32}$/.test(key)){$('state').textContent='Link incompleto';$('notice').textContent='Inquadra il codice QR mostrato sul PC.';return}
+ try{
+ const r=await fetch('/pair',{method:'POST',headers:{'X-Vela':key}}), s=await r.text();
+ if(!r.ok)throw Error();
+ if(s==='ok'){$('state').textContent='PC connesso · TLS';$('notice').textContent='Scegli dalla libreria oppure dall’app File.';$('select').hidden=false;connected=true;return}
+ $('state').textContent=s==='busy'?'Sessione occupata':'In attesa';$('notice').textContent=s==='busy'?'Avvia una nuova sessione sul PC.':'Codice '+key.slice(-6).toUpperCase()+' · Conferma sul PC solo se corrisponde.';
+ }catch(e){$('state').textContent='PC non raggiungibile';$('notice').textContent='Controlla la rete e inquadra il QR della sessione attiva.'}
+ if(!connected)setTimeout(pair,1800);
+}
+function part(f,id,pos,end,done,all){
+ return new Promise((ok,no)=>{
+ const x=active=new XMLHttpRequest();x.open('POST','/send');x.timeout=300000;
+ const h={'X-Vela':key,'X-Id':id,'X-Pos':pos,'X-Size':f.size,'X-Date':f.lastModified||0,'X-Name':encodeURIComponent(f.name)};
+ for(const k in h)x.setRequestHeader(k,h[k]);
+ x.upload.onprogress=e=>{$('progress').value=(done+pos+e.loaded)/Math.max(all,1);if(pos+e.loaded===f.size)$('status').textContent='Verifica sul PC…'};
+ x.onload=()=>x.status===200?ok(x.responseText):no(Error(x.responseText||'Errore del PC'));
+ x.onerror=x.onabort=x.ontimeout=()=>no(Error('Invio non riuscito'));x.send(f.slice(pos,end));
+ });
+}
+let paused=false;
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Riprendi':'Pausa';};
+$('cancel').onclick=()=>{stop=true;if(active)active.abort()};
+$('go').onclick=async()=>{
+ paused=false;$('pause').textContent='Pausa';stop=false;$('select').hidden=true;$('sending').hidden=false;$('done').textContent='';$('progress').value=0;
+ const total=files.reduce((s,f)=>s+f.size,0), retry=[];let done=0, success=0;
+ for(let i=0;i<files.length;i++){
+  if(stop){retry.push(...files.slice(i));break}
+  const f=files[i], id=Date.now().toString(36)+Math.random().toString(36).slice(2);
+  $('file').textContent=f.name;$('status').textContent=(i+1)+' di '+files.length+'  ·  '+fmt(f.size);
+  try{
+   let pos=0, status;
+   do {
+    while(paused&&!stop)await new Promise(r=>setTimeout(r,200));if(stop)throw Error();
+    const end=Math.min(f.size,pos+4*1024*1024);
+    status=await part(f,id,pos,end,done,total);pos=end;
+   }while(pos<f.size);
+   if(status==='next')throw Error();success++;$('done').textContent+=status+' · '+f.name+'\n';
+  }catch(e){
+   retry.push(f);$('done').textContent+='Da riprovare · '+f.name+'\n';
+   fetch('/stop',{method:'POST',headers:{'X-Vela':key,'X-Id':id}}).catch(()=>{});
+   if(!stop && i+1<files.length && success===0){retry.push(...files.slice(i+1));break}
+  }
+  done+=f.size;
+ }
+ active=null;files=retry;show();$('sending').hidden=true;$('select').hidden=false;
+ $('notice').textContent=success+' file confermati sul PC.'+(retry.length?' Controlla la connessione e riprova quelli rimasti.':' Puoi aggiungere altri file o chiudere la sessione sul PC.');
+};
+pair();
+</script></body></html>
